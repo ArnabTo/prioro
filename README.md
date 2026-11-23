@@ -1,6 +1,6 @@
 # Prioro
 
-C++17 terminal task manager. Spec: `prioro-context.md`. Docs: [`docs/PROJECT.md`](docs/PROJECT.md) (overview), [`docs/CODE.md`](docs/CODE.md) (files + execution flow).
+C++17 terminal task manager. Spec: `prioro-context.md`. Docs: [`docs/BEGINNER-GUIDE.md`](docs/BEGINNER-GUIDE.md) (easy code guide), [`docs/PROJECT.md`](docs/PROJECT.md) (overview), [`docs/CODE.md`](docs/CODE.md) (historical walkthrough).
 
 ## Build
 
@@ -15,10 +15,10 @@ Linux / WSL: `./build.sh` then `./build/prioro`
 ## Code layout (simple)
 
 ```
-src/prioro.h    Task struct + function declarations
-src/prioro.cpp  tasks, file save/load, graph, recommend, stats
-src/main.cpp    menu only
+src/main.cpp    TaskManager, storage, graph, recommendations, stats, and menu
 data/           tasks.txt, deps.txt
 ```
 
-No classes except `Task`. Fixed arrays (`MAX_TASKS` 100). Plain functions.
+The project intentionally uses one C++17 source file and one simple `TaskManager` class.
+It uses `std::vector` and `std::map` instead of fixed arrays, while keeping the code readable
+with ordinary STL algorithms and file streams.

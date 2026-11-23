@@ -1,17 +1,20 @@
 @echo off
 setlocal
-set "GPP="
-if exist "C:\msys64\mingw64\bin\g++.exe" set "GPP=C:\msys64\mingw64\bin\g++.exe"
-if not defined GPP where g++ >nul 2>&1 && set "GPP=g++"
-if not defined GPP (
-  echo g++ not found. Add C:\msys64\mingw64\bin to PATH.
+set "BASH=C:\msys64\usr\bin\bash.exe"
+if not exist "%BASH%" (
+  echo MSYS2 Bash not found at %BASH%.
+  echo Install MSYS2 or update the BASH path in build.bat.
   exit /b 1
 )
 
 if not exist build mkdir build
 
 echo Building build\prioro.exe ...
-"%GPP%" -std=c++17 -O2 -I src -static src/prioro.cpp src/main.cpp -o build/prioro.exe
+"%BASH%" -lc "export PATH=/mingw64/bin:$PATH; cd /e/Code/Projects/Ongoing/Personal/prioro-group-proj; g++ -std=c++17 -O2 -static src/main.cpp -o build/prioro.exe"
 if errorlevel 1 exit /b 1
+if not exist build\prioro.exe (
+  echo Build failed: build\prioro.exe was not created.
+  exit /b 1
+)
 echo OK. Run: build\prioro.exe
 exit /b 0

@@ -1,5 +1,9 @@
 # Prioro — Code Documentation
 
+> Current implementation note: this walkthrough describes the original three-file version.
+> The active implementation is now a single `src/main.cpp` containing `TaskManager` and the menu.
+> Use `src/main.cpp` as the source of truth; this document is retained as historical context.
+
 How the source files and `data/` folder work together, and what happens from program start to each menu action.
 
 ---

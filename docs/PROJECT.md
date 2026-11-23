@@ -6,6 +6,9 @@ Guide for understanding the code and explaining it to your teacher.
 
 ## What Prioro is
 
+The current implementation is intentionally a single beginner-friendly C++17 file: `src/main.cpp`.
+It contains a small `TaskManager` class, ordinary STL containers, and the terminal menu.
+
 Prioro is a **terminal task manager**. It is not sorted by deadline only.
 
 It suggests what to do **now** using:
@@ -16,7 +19,7 @@ It suggests what to do **now** using:
 
 Tasks save locally in `data/tasks.txt` and `data/deps.txt`. No login, no cloud for the core app.
 
-**Menu option 6 (Chat)** is a placeholder until an online AI API is added later.
+**Chat** is a placeholder until an online AI API is added later.
 
 ---
 
@@ -30,9 +33,7 @@ prioro-group-proj/
   build.sh             Linux / WSL compile script
   .gitignore           ignores build/ output
   src/
-    prioro.h           Task struct + public function declarations
-    prioro.cpp         all business logic
-    main.cpp           menu and user input only
+    main.cpp           TaskManager, storage, graph, recommendations, stats, and menu
   data/
     tasks.txt          saved tasks (created/updated by app)
     deps.txt           dependency edges
@@ -42,19 +43,17 @@ prioro-group-proj/
     prioro.exe         compiled program (run build.bat; not stored in git)
 ```
 
-There are **no** separate `include/` or `core/` folders — everything is three files under `src/`.
+There are **no** separate `include/` or `core/` folders — the complete app is one file under `src/`.
 
 ---
 
-## How the code is split
+## How the code is organized
 
 | File | Role |
 |------|------|
-| **`main.cpp`** | Prints menu, reads choices, calls functions from `prioro.h`. No task rules here. |
-| **`prioro.h`** | `Task` struct, limits (`MAX_TASKS` 100, `MAX_DEPS` 200), function prototypes. |
-| **`prioro.cpp`** | Arrays in memory, load/save files, dependencies, recommendations, stats. |
+| **`main.cpp`** | Owns the `TaskManager` class, file storage, dependency rules, recommendations, stats, and menu. |
 
-**Design rule:** Teacher can read `main.cpp` for UI and `prioro.cpp` for logic.
+**Design rule:** Teacher can read one file from top to bottom: helpers first, `TaskManager` second, menu last.
 
 ---
 
@@ -64,14 +63,16 @@ There are **no** separate `include/` or `core/` folders — everything is three 
 struct Task {
   int id;
   std::string title, category, deadline;
+  int minutes;
   int energy;   // 0=low, 1=medium, 2=high
-  int env;      // 0=quiet, 1=noisy, 2=internet
+  int noiseLevel; // 0=quiet, 1=noisy
+  bool needsInternet;
   bool completed;
   int rescheduleCount;
 };
 ```
 
-`UserState` holds the user’s current `energy` and `env` (same numbering) after check-in on menu option 2.
+`UserState` holds energy, noise level, and internet availability after check-in.
 
 Helper functions in `prioro.h`: `prioroParseEnergy`, `prioroParseEnv`, `prioroEnergyName`, `prioroEnvName`.
 

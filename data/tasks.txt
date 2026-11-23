@@ -1,2 +1,3 @@
-# id|title|category|deadline|energy|env|completed|reschedule
-1|Complete the versity task|Importatn|tomorrow|1|0|0|0
+# id|title|category|deadline|minutes|energy|noise|needsInternet|completed|reschedule
+1|Complete the versity task|Importatn|tomorrow|1|1|0|0|0|0
+2|Test|Test|2026-01-01|250|0|0|1|0|0

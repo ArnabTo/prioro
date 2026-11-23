@@ -1,667 +1,483 @@
-#include <algorithm>
-#include <chrono>
-#include <cctype>
-#include <ctime>
-#include <filesystem>
-#include <fstream>
-#include <iomanip>
+// Prioro - simple task manager that suggests tasks based on your current mode.
+// Basic C++ only: structs, vectors, functions, loops, and file input/output.
+
 #include <iostream>
-#include <map>
+#include <fstream>
 #include <sstream>
 #include <string>
 #include <vector>
-
+#include <ctime>
+#include <cmath>
+#include <cstdlib>
+#include <curl/curl.h>
 using namespace std;
 
-namespace fs = std::filesystem;
+// ---------- Data ----------
 
-// One task in the application.
-class Task {
-public:
-  int id = 0;
-  string title;
-  string category;
-  string deadline;
-  int minutes = 0;
-  int energy = 1;
-  int noiseLevel = 0;
-  bool needsInternet = false;
-  bool completed = false;
-  int rescheduleCount = 0;
+struct Task {
+    int id;
+    string title;
+    string category;
+    int deadline;    // YYYYMMDD, 0 = no deadline
+    int minutes;
+    int energy;      // 0 = low, 1 = medium, 2 = high
+    int noise;       // 0 = quiet task, 1 = noisy task
+    bool internet;   // needs internet?
+    bool done;
+    int prereq;      // id of the task that must be done first, 0 = none
 };
 
-// The user's current situation.
-class UserState {
-public:
-  int energy = 1;
-  int noiseLevel = 0;
-  bool hasInternet = false;
+struct State {       // the user's current situation
+    int energy;
+    int noise;       // 0 = must stay quiet, 1 = noise is OK
+    bool internet;
 };
 
-// A dependency means: dependent waits for prerequisite.
-class Dependency {
-public:
-  int dependent = 0;
-  int prerequisite = 0;
-};
+vector<Task> tasks;
+int nextId = 1;
+const string FILE_NAME = "tasks.txt";
 
-// Remove spaces from the beginning and end of text.
-static string trim(string s) {
-  const string ws = " \t\r\n";
-  const size_t first = s.find_first_not_of(ws);
-  if (first == string::npos) return "";
-  return s.substr(first, s.find_last_not_of(ws) - first + 1);
+// ---------- Input helpers ----------
+
+string readLine(string prompt) {
+    cout << prompt;
+    string s;
+    if (!getline(cin, s)) exit(0);   // input closed
+    return s;
 }
-
-// Convert text to lowercase.
-static string lower(string s) {
-  for (char& c : s) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
-  return s;
-}
-
-// Read an integer from text without throwing an exception.
-static bool parseInt(const string& text, int& value) {
-  stringstream stream(trim(text));
-  char extra = 0;
-  return (stream >> value) && !(stream >> extra);
-}
-
-// Read yes/no-style text.
-static bool parseBool(const string& text, bool& value) {
-  const string s = lower(trim(text));
-  if (s == "1" || s == "yes" || s == "y" || s == "true") { value = true; return true; }
-  if (s == "0" || s == "no" || s == "n" || s == "false") { value = false; return true; }
-  return false;
-}
-
-// Split a line using a delimiter such as '|'.
-static vector<string> split(const string& line, char delimiter) {
-  vector<string> result;
-  stringstream stream(line);
-  string part;
-  while (getline(stream, part, delimiter)) result.push_back(part);
-  if (!line.empty() && line.back() == delimiter) result.push_back("");
-  return result;
-}
-
-static int parseEnergy(const string& text) {
-  const string s = lower(trim(text));
-  if (s == "low" || s == "l" || s == "0") return 0;
-  if (s == "high" || s == "h" || s == "2") return 2;
-  return 1;
-}
-
-static bool validEnergy(const string& text) {
-  const string s = lower(trim(text));
-  return s == "low" || s == "l" || s == "medium" || s == "m" ||
-         s == "high" || s == "h" || s == "0" || s == "1" || s == "2";
-}
-
-static string energyName(int energy) {
-  return energy == 0 ? "low" : energy == 2 ? "high" : "medium";
-}
-
-static bool validDate(const string& value) {
-  if (value.empty()) return true;
-  if (value.size() != 10 || value[4] != '-' || value[7] != '-') return false;
-  int year = 0, month = 0, day = 0;
-  if (!parseInt(value.substr(0, 4), year) || !parseInt(value.substr(5, 2), month) ||
-      !parseInt(value.substr(8, 2), day) || month < 1 || month > 12 || day < 1 || day > 31) return false;
-  tm date{};
-  date.tm_year = year - 1900; date.tm_mon = month - 1; date.tm_mday = day; date.tm_hour = 12;
-  const time_t t = mktime(&date);
-  return t != -1 && date.tm_year == year - 1900 && date.tm_mon == month - 1 && date.tm_mday == day;
-}
-
-static int daysUntil(const string& value) {
-  if (!validDate(value) || value.empty()) return 1000000;
-  tm deadline{};
-  istringstream(value) >> get_time(&deadline, "%Y-%m-%d");
-  deadline.tm_hour = 12;
-  const time_t deadlineTime = mktime(&deadline);
-  const time_t now = chrono::system_clock::to_time_t(chrono::system_clock::now());
-  tm today = *localtime(&now);
-  today.tm_hour = 12; today.tm_min = 0; today.tm_sec = 0;
-  return static_cast<int>(difftime(deadlineTime, mktime(&today)) / 86400);
-}
-
-class TaskManager {
- public:
-  TaskManager() : dataDir(findDataDir()) {}
-
-  // Read all saved data.
-  void load() {
-    tasks.clear();
-    dependencies.clear();
-    nextId = 1;
-    ifstream taskFile(dataDir / "tasks.txt");
-    string line;
-    while (getline(taskFile, line)) {
-      if (line.empty() || line[0] == '#') continue;
-      Task task;
-      if (parseTask(line, task)) {
-        tasks.push_back(task);
-        nextId = max(nextId, task.id + 1);
-      }
+int readInt(string prompt, int low, int high) {
+    while (true) {
+        stringstream ss(readLine(prompt));
+        int value;
+        char extra;
+        if (ss >> value && !(ss >> extra) && value >= low && value <= high) return value;
+        cout << "  Please enter a number from " << low << " to " << high << ".\n";
     }
-    ifstream dependencyFile(dataDir / "deps.txt");
-    while (getline(dependencyFile, line)) {
-      if (line.empty() || line[0] == '#') continue;
-      const auto parts = split(line, '|');
-      int dependent = 0;
-      int prerequisite = 0;
-      string error;
-      if (parts.size() == 2 && parseInt(parts[0], dependent) && parseInt(parts[1], prerequisite)) {
-        addDependency(dependent, prerequisite, error);
-      }
-    }
-  }
+}
 
-  // Save all current data.
-  bool save() const {
-    fs::create_directories(dataDir);
-    ofstream taskFile(dataDir / "tasks.txt");
-    ofstream dependencyFile(dataDir / "deps.txt");
-    if (!taskFile || !dependencyFile) return false;
-    taskFile << "# id|title|category|deadline|minutes|energy|noise|needsInternet|completed|reschedule\n";
-    for (const Task& t : tasks) {
-      taskFile << t.id << '|' << t.title << '|' << t.category << '|' << t.deadline << '|'
-               << t.minutes << '|' << t.energy << '|' << t.noiseLevel << '|'
-               << (t.needsInternet ? 1 : 0) << '|' << (t.completed ? 1 : 0) << '|'
-               << t.rescheduleCount << '\n';
+bool readYesNo(string prompt) {
+    return readInt(prompt + " (1 = yes, 0 = no): ", 0, 1) == 1;
+}
+
+int readEnergy(string prompt) {
+    return readInt(prompt + " (0 = low, 1 = medium, 2 = high): ", 0, 2);
+}
+
+int readDeadline() {
+    while (true) {
+        int d = readInt("  Deadline as YYYYMMDD (0 = none): ", 0, 99991231);
+        int month = (d / 100) % 100;
+        int day = d % 100;
+        if (d == 0 || (d >= 10000101 && month >= 1 && month <= 12 && day >= 1 && day <= 31)) return d;
+        cout << "  Invalid date. Example: 20261231\n";
     }
-    dependencyFile << "# dependent|prerequisite\n";
-    for (const Dependency& d : dependencies) {
-      dependencyFile << d.dependent << '|' << d.prerequisite << '\n';
+}
+
+// ---------- Small helpers ----------
+
+string energyName(int e) {
+    if (e == 0) return "low";
+    if (e == 2) return "high";
+    return "medium";
+}
+
+int daysLeft(int deadline) {
+    if (deadline == 0) return 100000;
+    time_t now = time(0);
+    tm today = *localtime(&now);
+    today.tm_hour = 12; today.tm_min = 0; today.tm_sec = 0;
+    tm due = {};
+    due.tm_year = deadline / 10000 - 1900;
+    due.tm_mon = (deadline / 100) % 100 - 1;
+    due.tm_mday = deadline % 100;
+    due.tm_hour = 12;
+    double seconds = difftime(mktime(&due), mktime(&today));
+    return (int)floor(seconds / 86400.0 + 0.5);
+}
+
+int findIndex(int id) {                // position in the vector, or -1
+    for (int i = 0; i < (int)tasks.size(); i++)
+        if (tasks[i].id == id) return i;
+    return -1;
+}
+
+bool isBlocked(const Task& t) {        // waiting for an unfinished prerequisite?
+    if (t.prereq == 0) return false;
+    int p = findIndex(t.prereq);
+    return p != -1 && !tasks[p].done;
+}
+
+// ---------- Saving and loading ----------
+
+void saveTasks() {
+    ofstream out(FILE_NAME.c_str());
+    for (int i = 0; i < (int)tasks.size(); i++) {
+        Task& t = tasks[i];
+        out << t.id << ' ' << t.deadline << ' ' << t.minutes << ' ' << t.energy << ' '
+            << t.noise << ' ' << t.internet << ' ' << t.done << ' ' << t.prereq << '\n'
+            << t.title << '\n' << t.category << '\n';
     }
+}
+
+void loadTasks() {
+    ifstream in(FILE_NAME.c_str());
+    Task t;
+    while (in >> t.id >> t.deadline >> t.minutes >> t.energy >> t.noise >> t.internet
+              >> t.done >> t.prereq) {
+        in.ignore();                   // skip the end of the number line
+        getline(in, t.title);
+        getline(in, t.category);
+        tasks.push_back(t);
+        if (t.id >= nextId) nextId = t.id + 1;
+    }
+}
+
+// ---------- Printing ----------
+
+void printTask(const Task& t) {
+    cout << "  [" << t.id << "] " << t.title << (t.done ? " (done)" : "") << "\n";
+    cout << "      category: " << (t.category.empty() ? "(none)" : t.category);
+    cout << "  deadline: ";
+    if (t.deadline == 0) cout << "none"; else cout << t.deadline;
+    cout << "  minutes: " << t.minutes << "\n";
+    cout << "      energy: " << energyName(t.energy)
+         << "  noise: " << (t.noise ? "noisy" : "quiet")
+         << "  internet: " << (t.internet ? "yes" : "no");
+    if (t.prereq != 0) cout << "  needs task " << t.prereq;
+    if (!t.done && isBlocked(t)) cout << "  [BLOCKED]";
+    cout << "\n";
+}
+
+// ---------- Suggestion logic ----------
+
+bool fits(const Task& t, const State& s) {
+    if (t.energy > s.energy) return false;
+    if (t.noise > s.noise) return false;
+    if (t.internet && !s.internet) return false;
     return true;
-  }
+}
 
-  // Add a task and its prerequisites.
-  int addTask(Task task, const vector<int>& prerequisites, string& error) {
-    if (task.title.empty()) {
-      error = "Title cannot be empty.";
-      return 0;
-    }
-    if (hasPipe(task.title) || hasPipe(task.category) || hasPipe(task.deadline)) {
-      error = "Title, category, and deadline cannot contain '|'.";
-      return 0;
-    }
-    task.id = nextId++;
-    tasks.push_back(task);
-    for (int prerequisite : prerequisites) {
-      if (!addDependency(task.id, prerequisite, error)) {
-        tasks.pop_back();
-        nextId--;
-        removeDependenciesFor(task.id);
-        return 0;
-      }
-    }
-    if (!save()) {
-      error = "Could not save task data.";
-      return 0;
-    }
-    return task.id;
-  }
+int score(const Task& t) {             // higher = do it sooner
+    int points = t.energy * 2;
+    int days = daysLeft(t.deadline);
+    if (t.deadline == 0) points += 0;
+    else if (days < 0) points += 50;
+    else if (days <= 1) points += 35;
+    else if (days <= 3) points += 25;
+    else if (days <= 7) points += 15;
+    else points += 5;
+    return points;
+}
 
-  // Edit a task but keep its ID, completion state, and postpone count.
-  bool editTask(int id, Task updated, const vector<int>& prerequisites, string& error) {
-    Task* current = findTask(id);
-    if (!current) {
-      error = "Task id not found.";
-      return false;
-    }
-    if (updated.title.empty() || hasPipe(updated.title) || hasPipe(updated.category) || hasPipe(updated.deadline)) {
-      error = "Title, category, and deadline are invalid."; return false;
-    }
-    const auto oldDependencies = dependencies;
-    removeDependenciesFor(id);
-    for (int prerequisite : prerequisites) {
-      if (!addDependency(id, prerequisite, error)) {
-        dependencies = oldDependencies;
-        return false;
-      }
-    }
+// Returns positions (indexes) of suitable tasks, best first.
+vector<int> suggest(const State& s) {
+    vector<int> list;
+    for (int i = 0; i < (int)tasks.size(); i++)
+        if (!tasks[i].done && !isBlocked(tasks[i]) && fits(tasks[i], s))
+            list.push_back(i);
 
-    updated.id = id;
-    updated.completed = current->completed;
-    updated.rescheduleCount = current->rescheduleCount;
-    *current = updated;
+    // simple sort: highest score first
+    for (int a = 0; a < (int)list.size(); a++)
+        for (int b = a + 1; b < (int)list.size(); b++)
+            if (score(tasks[list[b]]) > score(tasks[list[a]])) {
+                int temp = list[a]; list[a] = list[b]; list[b] = temp;
+            }
+    return list;
+}
 
-    if (!save()) {
-      error = "Could not save task data.";
-      return false;
-    }
+State askState() {
+    State s;
+    s.energy = readEnergy("  Your energy now");
+    s.noise = readYesNo("  Is noise OK right now?") ? 1 : 0;
+    s.internet = readYesNo("  Internet available?");
+    return s;
+}
 
-    return true;
-  }
+// ---------- Menu actions ----------
 
-  // Complete a task only when all prerequisites are complete.
-  bool completeTask(int id, string& error) {
-    Task* task = findTask(id);
-    if (!task) {
-      error = "Task id not found.";
-      return false;
-    }
-    if (task->completed) {
-      error = "Task is already complete.";
-      return false;
-    }
-    if (isBlocked(id)) {
-      error = "Task is blocked. Complete all prerequisites first.";
-      return false;
-    }
+void addTask() {
+    Task t;
+    t.id = nextId;
+    t.title = readLine("  Title: ");
+    if (t.title.empty()) { cout << "  Title cannot be empty.\n"; return; }
+    t.category = readLine("  Category: ");
+    t.deadline = readDeadline();
+    t.minutes = readInt("  Duration in minutes: ", 1, 1440);
+    t.energy = readEnergy("  Energy needed");
+    t.noise = readYesNo("  Is this a noisy task?") ? 1 : 0;
+    t.internet = readYesNo("  Needs internet?");
+    t.done = false;
+    t.prereq = readInt("  Prerequisite task id (0 = none): ", 0, 1000000);
+    if (t.prereq != 0 && findIndex(t.prereq) == -1) { cout << "  That task does not exist.\n"; return; }
 
-    task->completed = true;
-    if (!save()) {
-      error = "Could not save task data.";
-      return false;
-    }
+    tasks.push_back(t);
+    nextId++;
+    saveTasks();
+    cout << "  Task added with id " << t.id << ".\n";
+}
 
-    return true;
-  }
+void completeTask() {
+    int i = findIndex(readInt("  Task id to complete: ", 1, 1000000));
+    if (i == -1) { cout << "  Task not found.\n"; return; }
+    if (tasks[i].done) { cout << "  Already complete.\n"; return; }
+    if (isBlocked(tasks[i])) { cout << "  Blocked. Finish the prerequisite first.\n"; return; }
+    tasks[i].done = true;
+    saveTasks();
+    cout << "  Marked complete.\n";
+}
 
-  // Delete a task and all dependency lines connected to it.
-  bool deleteTask(int id, string& error) {
-    if (!findTask(id)) {
-      error = "Task id not found.";
-      return false;
-    }
+void deleteTask() {
+    int id = readInt("  Task id to delete: ", 1, 1000000);
+    int i = findIndex(id);
+    if (i == -1) { cout << "  Task not found.\n"; return; }
+    if (!readYesNo("  Really delete?")) return;
+    tasks.erase(tasks.begin() + i);
+    for (int k = 0; k < (int)tasks.size(); k++)   // remove links to the deleted task
+        if (tasks[k].prereq == id) tasks[k].prereq = 0;
+    saveTasks();
+    cout << "  Task deleted.\n";
+}
 
-    tasks.erase(remove_if(tasks.begin(), tasks.end(), [id](const Task& t) { return t.id == id; }), tasks.end());
-    dependencies.erase(remove_if(dependencies.begin(), dependencies.end(), [id](const Dependency& d) {
-      return d.dependent == id || d.prerequisite == id;
-    }), dependencies.end());
-    if (!save()) { error = "Could not save task data."; return false; }
-    return true;
-  }
+void viewAll() {
+    if (tasks.empty()) { cout << "  No tasks yet.\n"; return; }
+    for (int i = 0; i < (int)tasks.size(); i++) printTask(tasks[i]);
+}
 
-  Task* findTask(int id) {
-    for (Task& task : tasks) if (task.id == id) return &task;
-    return nullptr;
-  }
-  const Task* findTask(int id) const {
-    for (const Task& task : tasks) if (task.id == id) return &task;
-    return nullptr;
-  }
-  const vector<Task>& allTasks() const { return tasks; }
-  bool blocked(int id) const { return isBlocked(id); }
+void whatNow() {
+    vector<int> list = suggest(askState());
+    if (list.empty()) { cout << "\n  No matching tasks right now.\n"; return; }
+    cout << "\n  Suggested tasks (best first):\n";
+    for (int i = 0; i < (int)list.size(); i++) printTask(tasks[list[i]]);
+}
 
-  // Return unfinished tasks that fit the user's current situation.
-  vector<int> recommend(const UserState& state) const {
-    vector<const Task*> candidates;
-    for (const Task& task : tasks) {
-      if (!task.completed && fits(task, state) && !isBlocked(task.id)) {
-        candidates.push_back(&task);
-      }
+// ---------- Groq AI coach ----------
+
+string getGroqApiKey() {
+    const char* environmentKey = getenv("GROQ_API_KEY");
+    if (environmentKey != nullptr && string(environmentKey).size() > 0) {
+        return string(environmentKey);
     }
 
-    sort(candidates.begin(), candidates.end(), [](const Task* a, const Task* b) {
-      return score(*a) > score(*b);
-    });
-
-    vector<int> ids;
-    for (const Task* task : candidates) {
-      ids.push_back(task->id);
+    // Look beside the current working folder and one folder above it.
+    const vector<string> fileNames = {"groq_api_key.txt", "../groq_api_key.txt"};
+    for (const string& fileName : fileNames) {
+        ifstream file(fileName.c_str());
+        string key;
+        if (file && getline(file, key) && !key.empty()) return key;
     }
 
-    return ids;
-  }
+    return "";
+}
 
-  // Choose the best fitting combination of tasks for a time budget.
-  vector<int> plan(const UserState& state, int budget) const {
-    vector<const Task*> candidates;
-    for (const Task& task : tasks) {
-      if (!task.completed && task.minutes > 0 && task.minutes <= budget &&
-          fits(task, state) && !isBlocked(task.id)) {
-        candidates.push_back(&task);
-      }
+size_t saveResponse(void* contents, size_t size, size_t count, void* userData) {
+    string* response = (string*)userData;
+    response->append((char*)contents, size * count);
+    return size * count;
+}
+
+string jsonEscape(const string& text) {
+    string result;
+    for (char c : text) {
+        if (c == '"') result += "\\\"";
+        else if (c == '\\') result += "\\\\";
+        else if (c == '\n') result += "\\n";
+        else if (c == '\r') result += "\\r";
+        else result += c;
     }
+    return result;
+}
 
-    vector<int> values(budget + 1, 0);
-    vector<vector<int>> selected(budget + 1);
+string readJsonContent(const string& response) {
+    const string marker = "\"content\":\"";
+    size_t start = response.find(marker);
+    if (start == string::npos) return "";
+    start += marker.size();
 
-    for (const Task* task : candidates) {
-      for (int time = budget; time >= task->minutes; --time) {
-        const int candidate = values[time - task->minutes] + static_cast<int>(score(*task));
-        if (candidate > values[time]) {
-          values[time] = candidate;
-          selected[time] = selected[time - task->minutes];
-          selected[time].push_back(task->id);
+    string result;
+    bool escaped = false;
+    for (size_t i = start; i < response.size(); i++) {
+        char c = response[i];
+        if (escaped) {
+            if (c == 'n') result += '\n';
+            else if (c == 'r') result += '\r';
+            else result += c;
+            escaped = false;
+        } else if (c == '\\') {
+            escaped = true;
+        } else if (c == '"') {
+            break;
+        } else {
+            result += c;
         }
-      }
     }
-
-    return selected[budget];
-  }
-
-  // Count completed tasks by category.
-  map<string, int> categoryCounts() const {
-    map<string, int> result;
-    for (const Task& task : tasks) {
-      if (task.completed) {
-        result[categoryName(task)]++;
-      }
-    }
-
     return result;
-  }
+}
 
-  // Add completed minutes by category.
-  map<string, int> categoryMinutes() const {
-    map<string, int> result;
+// Windows consoles can display UTF-8 punctuation incorrectly.
+// Replace the most common smart punctuation with simple ASCII characters.
+string consoleSafe(string text) {
+    const vector<pair<string, string>> replacements = {
+        {"\xE2\x80\x98", "'"}, {"\xE2\x80\x99", "'"},
+        {"\xE2\x80\x9C", "\""}, {"\xE2\x80\x9D", "\""},
+        {"\xE2\x80\x93", "-"}, {"\xE2\x80\x94", "-"},
+        {"\xE2\x80\xA6", "..."}, {"\xC2\xA0", " "}
+    };
+
+    for (const auto& replacement : replacements) {
+        size_t position = 0;
+        while ((position = text.find(replacement.first, position)) != string::npos) {
+            text.replace(position, replacement.first.size(), replacement.second);
+            position += replacement.second.size();
+        }
+    }
+    return text;
+}
+
+string taskSummary() {
+    string summary;
     for (const Task& task : tasks) {
-      if (task.completed) {
-        result[categoryName(task)] += task.minutes;
-      }
+        if (task.done || isBlocked(task)) continue;
+        summary += "ID " + to_string(task.id) + ": " + task.title;
+        summary += " | category=" + task.category;
+        summary += " | minutes=" + to_string(task.minutes);
+        summary += " | energy=" + energyName(task.energy);
+        summary += " | needsInternet=" + string(task.internet ? "yes" : "no") + "\n";
+    }
+    if (summary.empty()) return "There are no available unfinished tasks.";
+    return summary;
+}
+
+bool askGroq(const vector<pair<string, string>>& messages, string& answer, string& error) {
+    const string apiKey = getGroqApiKey();
+    if (apiKey.empty()) {
+        error = "No Groq API key found. Set GROQ_API_KEY or create groq_api_key.txt.";
+        return false;
     }
 
-    return result;
-  }
-
- private:
-  vector<Task> tasks;
-  vector<Dependency> dependencies;
-  int nextId = 1;
-  fs::path dataDir;
-
-  static fs::path findDataDir() {
-    if (fs::exists("data")) return "data";
-    if (fs::exists("../data")) return "../data";
-    return "data";
-  }
-  static bool hasPipe(const string& value) { return value.find('|') != string::npos; }
-  static string categoryName(const Task& task) { return task.category.empty() ? "(none)" : task.category; }
-
-  static bool parseTask(const string& line, Task& task) {
-    const auto parts = split(line, '|');
-    if (parts.size() == 8) {
-      bool completed = false;
-      int oldEnvironment = 0;
-      if (!parseInt(parts[0], task.id) || !parseInt(parts[4], task.energy) ||
-          !parseInt(parts[5], oldEnvironment) || !parseBool(parts[6], completed) ||
-          !parseInt(parts[7], task.rescheduleCount)) return false;
-      if (task.id <= 0 || task.energy < 0 || task.energy > 2 || oldEnvironment < 0 || oldEnvironment > 2 ||
-          task.rescheduleCount < 0) return false;
-      task.title = trim(parts[1]); task.category = trim(parts[2]); task.deadline = trim(parts[3]);
-      task.minutes = 1;
-      task.noiseLevel = oldEnvironment == 1;
-      task.needsInternet = oldEnvironment == 2;
-      task.completed = completed;
-      return !task.title.empty();
+    string body = "{\"model\":\"openai/gpt-oss-20b\",\"messages\":[";
+    for (int i = 0; i < (int)messages.size(); i++) {
+        if (i > 0) body += ",";
+        body += "{\"role\":\"" + jsonEscape(messages[i].first) + "\",\"content\":\"";
+        body += jsonEscape(messages[i].second) + "\"}";
     }
-    if (parts.size() != 10) return false;
-    bool needsInternet = false, completed = false;
-    if (!parseInt(parts[0], task.id) || !parseInt(parts[4], task.minutes) || !parseInt(parts[5], task.energy) ||
-        !parseInt(parts[6], task.noiseLevel) || !parseBool(parts[7], needsInternet) ||
-        !parseBool(parts[8], completed) || !parseInt(parts[9], task.rescheduleCount)) return false;
-    if (task.id <= 0 || task.minutes < 0 || task.energy < 0 || task.energy > 2 ||
-        task.noiseLevel < 0 || task.noiseLevel > 1 || task.rescheduleCount < 0 || !validDate(trim(parts[3]))) return false;
-    task.title = trim(parts[1]); task.category = trim(parts[2]); task.deadline = trim(parts[3]);
-    task.needsInternet = needsInternet; task.completed = completed;
-    return !task.title.empty();
-  }
+    body += "],\"temperature\":0.4}";
 
-  bool addDependency(int dependent, int prerequisite, string& error) {
-    if (dependent == prerequisite) { error = "A task cannot depend on itself."; return false; }
-    if (!findTask(dependent) || !findTask(prerequisite)) { error = "Every prerequisite must be an existing task."; return false; }
-    if (any_of(dependencies.begin(), dependencies.end(), [dependent, prerequisite](const Dependency& d) {
-      return d.dependent == dependent && d.prerequisite == prerequisite;
-    })) return true;
-    if (reaches(prerequisite, dependent)) { error = "Dependency would create a cycle."; return false; }
-    dependencies.push_back({dependent, prerequisite});
+    CURL* curl = curl_easy_init();
+    if (curl == nullptr) {
+        error = "Could not start the HTTP client.";
+        return false;
+    }
+
+    string response;
+    struct curl_slist* headers = nullptr;
+    headers = curl_slist_append(headers, "Content-Type: application/json");
+    headers = curl_slist_append(headers, ("Authorization: Bearer " + apiKey).c_str());
+    curl_easy_setopt(curl, CURLOPT_URL, "https://api.groq.com/openai/v1/chat/completions");
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+    curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body.c_str());
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, saveResponse);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 45L);
+#ifdef _WIN32
+    curl_easy_setopt(curl, CURLOPT_CAINFO, "C:/msys64/mingw64/etc/ssl/certs/ca-bundle.crt");
+#endif
+
+    CURLcode result = curl_easy_perform(curl);
+    long status = 0;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+    curl_slist_free_all(headers);
+    curl_easy_cleanup(curl);
+
+    if (result != CURLE_OK) {
+        error = curl_easy_strerror(result);
+        return false;
+    }
+    if (status < 200 || status >= 300) {
+        error = "Groq returned HTTP " + to_string(status) + ".";
+        return false;
+    }
+
+    answer = readJsonContent(response);
+    if (answer.empty()) {
+        error = "Groq returned an unexpected response.";
+        return false;
+    }
     return true;
-  }
-  bool reaches(int from, int target) const {
-    vector<int> seen;
-    return reaches(from, target, seen);
-  }
-  bool reaches(int from, int target, vector<int>& seen) const {
-    if (from == target) return true;
-    if (find(seen.begin(), seen.end(), from) != seen.end()) return false;
-    seen.push_back(from);
-    for (const Dependency& d : dependencies)
-      if (d.dependent == from && reaches(d.prerequisite, target, seen)) return true;
-    return false;
-  }
-  bool isBlocked(int id) const {
-    for (const Dependency& d : dependencies) if (d.dependent == id) {
-      const Task* prerequisite = findTask(d.prerequisite);
-      if (!prerequisite || !prerequisite->completed) return true;
+}
+
+void aiCoach() {
+    vector<pair<string, string>> messages;
+    string system =
+        "You are Prioro, a warm and practical personal task coach. Have a natural conversation, "
+        "not a form or survey. Listen carefully to each answer and use it in your next response. "
+        "Ask only one useful question at a time. Do not repeat information the user already gave. "
+        "Your goal is to understand what the user wants to do, their energy, available time, "
+        "environment, and internet access. You do not need to ask about every topic. "
+        "When you know enough to choose, reply with exactly [READY] and nothing else. "
+        "Never invent a task. Choose only an unfinished, unblocked task from the list. "
+        "Keep questions natural, friendly, and under 25 words. Use plain ASCII characters only: "
+        "use ' instead of a curly apostrophe and - instead of a long dash.\n\nAvailable tasks:\n" + taskSummary();
+    messages.push_back({"system", system});
+    messages.push_back({"user", "I want help choosing what to do now. Start a natural conversation with one broad question."});
+
+    cout << "\n  Prioro AI coach\n";
+    cout << "  I will ask a few questions, then choose a task that fits your situation.\n";
+    for (int round = 0; round < 3; round++) {
+        string question;
+        string error;
+        if (!askGroq(messages, question, error)) {
+            cout << "  AI unavailable: " << error << "\n";
+            cout << "  Using offline suggestions instead.\n";
+            whatNow();
+            return;
+        }
+
+        if (question == "[READY]" || question.rfind("[READY]", 0) == 0) break;
+
+        cout << "\n  AI: " << consoleSafe(question) << "\n";
+        string answer = readLine("  You: ");
+        if (answer.empty()) answer = "I am not sure. Please ask me a different question.";
+        messages.push_back({"user", "My answer is: " + answer +
+            "\nReact to what I just said. Ask one natural follow-up question only. "
+            "If you already know enough, reply with exactly [READY]."});
     }
-    return false;
-  }
-  void removeDependenciesFor(int id) {
-    dependencies.erase(remove_if(dependencies.begin(), dependencies.end(), [id](const Dependency& d) {
-      return d.dependent == id;
-    }), dependencies.end());
-  }
-  static bool fits(const Task& task, const UserState& state) {
-    return state.energy >= task.energy && state.noiseLevel >= task.noiseLevel && (!task.needsInternet || state.hasInternet);
-  }
-  static double score(const Task& task) {
-    double result = task.rescheduleCount * 10.0;
-    const int days = daysUntil(task.deadline);
-    if (days < 0) result += 50;
-    else if (days <= 1) result += 35;
-    else if (days <= 3) result += 25;
-    else if (days <= 7) result += 15;
-    else if (days != 1000000) result += 5;
-    return result + task.energy * 2;
-  }
-};
 
-static string readLine(const string& prompt) {
-  cout << prompt;
-  string value;
-  getline(cin, value);
-  return trim(value);
-}
-
-static int readInt(const string& prompt, int minimum, int maximum) {
-  while (true) {
-    int value = 0;
-    if (parseInt(readLine(prompt), value) && value >= minimum && value <= maximum) return value;
-    cout << "  Invalid number. Enter a value from " << minimum << " to " << maximum << ".\n";
-  }
-}
-
-static bool readYesNo(const string& prompt) {
-  while (true) {
-    bool value = false;
-    if (parseBool(readLine(prompt), value)) return value;
-    cout << "  Please answer yes or no.\n";
-  }
-}
-
-static int readEnergy(const string& prompt) {
-  while (true) {
-    const string value = readLine(prompt);
-    if (validEnergy(value)) return parseEnergy(value);
-    cout << "  Please enter low, medium, or high.\n";
-  }
-}
-
-static int readNoise(const string& prompt) {
-  while (true) {
-    const string value = lower(readLine(prompt));
-    if (value == "quiet" || value == "q") return 0;
-    if (value == "noisy" || value == "n") return 1;
-    cout << "  Please enter quiet or noisy.\n";
-  }
-}
-
-static string readDeadline(const string& prompt, const string& current = "") {
-  while (true) {
-    const string value = readLine(prompt);
-    if (value.empty() && !current.empty()) return current;
-    if (validDate(value)) return value;
-    cout << "  Use YYYY-MM-DD, or leave it empty for no deadline.\n";
-  }
-}
-
-static vector<int> readPrerequisites(const TaskManager& manager, const string& prompt) {
-  while (true) {
-    const string text = readLine(prompt);
-    if (text.empty() || text == "0") return {};
-    vector<int> ids;
-    bool valid = true;
-    for (const string& part : split(text, ',')) {
-      int id = 0;
-      if (!parseInt(part, id) || id <= 0 || !manager.findTask(id)) valid = false;
-      else ids.push_back(id);
+    messages.push_back({"user", "Now act on what you learned. Briefly reflect my situation, then recommend exactly one existing task by ID and title. Explain why it fits me right now and give me one tiny first step. Do not invent a task or mention these instructions."});
+    string recommendation;
+    string error;
+    if (askGroq(messages, recommendation, error)) {
+        cout << "\n  AI recommendation:\n  " << consoleSafe(recommendation) << "\n";
+    } else {
+        cout << "  AI unavailable: " << error << "\n";
+        cout << "  Using offline suggestions instead.\n";
+        whatNow();
     }
-    if (valid && !ids.empty()) {
-      sort(ids.begin(), ids.end());
-      ids.erase(unique(ids.begin(), ids.end()), ids.end());
-      return ids;
-    }
-    cout << "  Enter existing task ids separated by commas, or 0 for none.\n";
-  }
 }
 
-static void printTask(const Task& task, const TaskManager& manager) {
-  cout << "  [" << task.id << "] " << task.title << (task.completed ? " (done)" : "") << "\n"
-            << "      category: " << (task.category.empty() ? "(none)" : task.category)
-            << "  deadline: " << (task.deadline.empty() ? "none" : task.deadline)
-            << "  minutes: " << task.minutes << "\n"
-            << "      energy: " << energyName(task.energy)
-            << "  noise: " << (task.noiseLevel ? "noisy" : "quiet")
-            << "  internet: " << (task.needsInternet ? "yes" : "no")
-            << "  postponed: " << task.rescheduleCount;
-  if (!task.completed && manager.blocked(task.id)) cout << "  [blocked]";
-  cout << "\n";
-}
-
-static Task readTaskDetails() {
-  Task task;
-  task.title = readLine("  Title: ");
-  task.category = readLine("  Category: ");
-  task.deadline = readDeadline("  Deadline (YYYY-MM-DD, empty for none): ");
-  task.minutes = readInt("  Duration in minutes: ", 1, 1440);
-  task.energy = readEnergy("  Required energy [low/medium/high]: ");
-  task.noiseLevel = readNoise("  Required noise level [quiet/noisy]: ");
-  task.needsInternet = readYesNo("  Needs internet? [yes/no]: ");
-  return task;
-}
-
-static void handleAdd(TaskManager& manager) {
-  const Task task = readTaskDetails();
-  const auto prerequisites = readPrerequisites(manager, "  Prerequisites (comma-separated ids, 0 = none): ");
-  string error;
-  const int id = manager.addTask(task, prerequisites, error);
-  cout << (id ? "  Task added with id " + to_string(id) + ".\n" : "  Failed: " + error + "\n");
-}
-
-static void handleEdit(TaskManager& manager) {
-  if (manager.allTasks().empty()) { cout << "  No tasks yet.\n"; return; }
-  const int id = readInt("  Task id to edit: ", 1, 1000000000);
-  Task* current = manager.findTask(id);
-  if (!current) { cout << "  Task id not found.\n"; return; }
-  Task updated = *current;
-  const string title = readLine("  Title [" + current->title + "]: ");
-  const string category = readLine("  Category [" + current->category + "]: ");
-  if (!title.empty()) updated.title = title;
-  if (!category.empty()) updated.category = category;
-  updated.deadline = readDeadline("  Deadline [" + current->deadline + "]: ", current->deadline);
-  const string minutes = readLine("  Minutes [" + to_string(current->minutes) + "]: ");
-  if (!minutes.empty() && (!parseInt(minutes, updated.minutes) || updated.minutes < 1 || updated.minutes > 1440)) {
-    cout << "  Minutes must be 1 to 1440.\n"; return;
-  }
-  const string energy = readLine("  Energy [" + energyName(current->energy) + "]: ");
-  if (!energy.empty()) {
-    if (!validEnergy(energy)) { cout << "  Invalid energy.\n"; return; }
-    updated.energy = parseEnergy(energy);
-  }
-  const string noise = lower(readLine("  Noise [" + string(current->noiseLevel ? "noisy" : "quiet") + "]: "));
-  if (!noise.empty()) {
-    if (noise != "quiet" && noise != "q" && noise != "noisy" && noise != "n") { cout << "  Invalid noise.\n"; return; }
-    updated.noiseLevel = noise == "noisy" || noise == "n";
-  }
-  const string internet = readLine("  Needs internet [" + string(current->needsInternet ? "yes" : "no") + "]: ");
-  if (!internet.empty() && !parseBool(internet, updated.needsInternet)) { cout << "  Invalid yes/no value.\n"; return; }
-  const auto prerequisites = readPrerequisites(manager, "  Prerequisites (comma-separated ids, 0 = none): ");
-  string error;
-  cout << (manager.editTask(id, updated, prerequisites, error) ? "  Task updated.\n" : "  Failed: " + error + "\n");
-}
-
-static UserState promptState() {
-  UserState state;
-  state.energy = readEnergy("  Energy [low/medium/high]: ");
-  state.noiseLevel = readNoise("  Current noise [quiet/noisy]: ");
-  state.hasInternet = readYesNo("  Internet available? [yes/no]: ");
-  return state;
-}
-
-static void handleNow(const TaskManager& manager) {
-  cout << "\n  Quick check-in\n";
-  const auto ids = manager.recommend(promptState());
-  if (ids.empty()) { cout << "\n  No matching tasks (blocked, wrong state, or all done).\n"; return; }
-  cout << "\n  Suggested tasks:\n";
-  for (int id : ids) printTask(*manager.findTask(id), manager);
-}
-
-static void handlePlan(const TaskManager& manager) {
-  const int budget = readInt("  Available minutes: ", 1, 1440);
-  const auto ids = manager.plan(promptState(), budget);
-  if (ids.empty()) { cout << "  No fitting tasks with a duration.\n"; return; }
-  int total = 0;
-  cout << "\n  Plan:\n";
-  for (int id : ids) { const Task* task = manager.findTask(id); printTask(*task, manager); total += task->minutes; }
-  cout << "  Total planned time: " << total << " minutes.\n";
-}
-
-static void handleStats(const TaskManager& manager) {
-  int completed = 0, debt = 0;
-  for (const Task& task : manager.allTasks()) { completed += task.completed; debt += task.rescheduleCount >= 3; }
-  cout << "\n  Stats\n  Total: " << manager.allTasks().size() << "  Done: " << completed
-            << "  Pending: " << manager.allTasks().size() - completed
-            << "\n  High time-debt (3+ postpones): " << debt << "\n  Completed by category:\n";
-  for (const auto& item : manager.categoryCounts()) cout << "    " << item.first << ": " << item.second << "\n";
-  cout << "  Completed minutes by category:\n";
-  for (const auto& item : manager.categoryMinutes()) cout << "    " << item.first << ": " << item.second << "\n";
-}
-
-static void printHeader() {
-  cout << "\n  +-------------------------------------+\n"
-            << "  |              P R I O R O            |\n"
-            << "  |   Your AI-powered activity partner  |\n"
-            << "  +-------------------------------------+\n\n";
-}
+// ---------- Main ----------
 
 int main() {
-  TaskManager manager;
-  manager.load();
-  bool running = true;
-  while (running) {
-    printHeader();
-    cout << "  1. Add a task\n  2. What should I do now?\n  3. View all tasks\n"
-              << "  4. Mark a task complete\n  5. Edit a task\n  6. Delete a task\n"
-              << "  7. View stats\n  8. Plan tasks by available time\n  9. Chat with Prioro (AI)\n  0. Exit\n\n";
-    const int choice = readInt("  Choice: ", 0, 9);
-    cout << "\n";
-    if (choice == 1) handleAdd(manager);
-    else if (choice == 2) handleNow(manager);
-    else if (choice == 3) {
-      if (manager.allTasks().empty()) cout << "  No tasks yet.\n";
-      else for (const Task& task : manager.allTasks()) printTask(task, manager);
-    } else if (choice == 4) {
-      const int id = readInt("  Task id to complete: ", 1, 1000000000);
-      string error;
-      cout << (manager.completeTask(id, error) ? "  Marked complete.\n" : "  " + error + "\n");
-    } else if (choice == 5) handleEdit(manager);
-    else if (choice == 6) {
-      const int id = readInt("  Task id to delete: ", 1, 1000000000);
-      if (readYesNo("  Delete this task? [yes/no]: ")) {
-        string error;
-        cout << (manager.deleteTask(id, error) ? "  Task deleted.\n" : "  " + error + "\n");
-      }
-    } else if (choice == 7) handleStats(manager);
-    else if (choice == 8) handlePlan(manager);
-    else if (choice == 9) {
-      if (!readLine("  Message: ").empty()) cout << "\n  [AI offline stub] Use the recommendation menu for offline suggestions.\n";
-    } else running = false;
-    if (running) readLine("\n  Press Enter to return to menu...");
-  }
-  cout << "\n  Goodbye.\n";
+    loadTasks();
+    while (true) {
+        cout << "\n  ===== PRIORO =====\n"
+             << "  1. Add a task\n"
+             << "  2. What should I do now?\n"
+             << "  3. View all tasks\n"
+             << "  4. Mark a task complete\n"
+             << "  5. Delete a task\n"
+             << "  6. Ask the Groq AI coach\n"
+             << "  0. Exit\n\n";
+        int choice = readInt("  Choice: ", 0, 6);
+        cout << "\n";
+
+        if (choice == 0) break;
+        else if (choice == 1) addTask();
+        else if (choice == 2) whatNow();
+        else if (choice == 3) viewAll();
+        else if (choice == 4) completeTask();
+        else if (choice == 5) deleteTask();
+        else if (choice == 6) aiCoach();
+    }
+    cout << "  Goodbye.\n";
+    return 0;
 }

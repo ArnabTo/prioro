@@ -12,6 +12,22 @@ build\prioro.exe
 
 Linux / WSL: `./build.sh` then `./build/prioro`
 
+## Optional Groq AI coach
+
+The menu includes an AI coach that asks two short questions and then recommends one existing task.
+Set the API key as an environment variable before running the program:
+
+```bat
+set GROQ_API_KEY=your-groq-api-key
+build\prioro.exe
+```
+
+Alternatively, create `groq_api_key.txt` in the project root and put only the API key on its first line.
+The file is ignored by Git and must never be committed.
+
+The key is not stored in the source code. If the key is missing or the network request fails,
+Prioro falls back to its offline recommendation system.
+
 ## Code layout (simple)
 
 ```

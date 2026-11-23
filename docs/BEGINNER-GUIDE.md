@@ -726,6 +726,33 @@ chmod +x build.sh
 
 The program should be run from the project root or from the `build` folder.
 
+### Optional Groq AI coach
+
+Prioro can ask the user a few questions and then suggest one existing task using Groq.
+
+First set the API key in the terminal:
+
+```bat
+set GROQ_API_KEY=your-groq-api-key
+```
+
+Then run the program and choose:
+
+```text
+6. Ask the Groq AI coach
+```
+
+The API key is read from the environment. It is not written into `main.cpp` or `tasks.txt`.
+If the key is missing, or the internet request fails, the program uses the offline suggestion feature.
+
+You can also create a file named `groq_api_key.txt` in the project root and put the key on its first line:
+
+```text
+gsk_your_key_here
+```
+
+This file is ignored by Git. It is convenient for local use, but it is still plain text, so do not share it.
+
 ---
 
 ## 20. Easy demo for a beginner class

@@ -10,7 +10,7 @@ if not exist "%BASH%" (
 if not exist build mkdir build
 
 echo Building build\prioro.exe ...
-"%BASH%" -lc "export PATH=/mingw64/bin:$PATH; cd /e/Code/Projects/Ongoing/Personal/prioro-group-proj; g++ -std=c++17 -O2 -static src/main.cpp -o build/prioro.exe"
+"%BASH%" -lc "export PATH=/mingw64/bin:$PATH; cd /e/Code/Projects/Ongoing/Personal/prioro-group-proj; g++ -std=c++17 -O2 -DCURL_STATICLIB -static src/main.cpp $(pkg-config --static --libs libcurl) -o build/prioro.exe"
 if errorlevel 1 exit /b 1
 if not exist build\prioro.exe (
   echo Build failed: build\prioro.exe was not created.

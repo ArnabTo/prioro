@@ -1,8 +1,21 @@
 # Prioro
 
-C++17 terminal task manager. Spec: `prioro-context.md`. Docs: [`docs/BEGINNER-GUIDE.md`](docs/BEGINNER-GUIDE.md) (easy code guide), [`docs/PROJECT.md`](docs/PROJECT.md) (overview), [`docs/CODE.md`](docs/CODE.md) (historical walkthrough).
+Prioro is a beginner-friendly C++ task manager prototype.
 
-## Build
+## Current presentation version
+
+Phase 1 has only two menu options:
+
+1. Add a task
+2. Exit
+
+The program asks for a title, category, deadline, and duration. It saves the task in `data/tasks.txt`.
+
+The complete feature plan is in [`docs/PHASE-ROADMAP.md`](docs/PHASE-ROADMAP.md).
+
+## Build and run on Windows
+
+Open a terminal in the project folder and run:
 
 ```bat
 set PATH=C:\msys64\mingw64\bin;%PATH%
@@ -10,31 +23,17 @@ build.bat
 build\prioro.exe
 ```
 
-Linux / WSL: `./build.sh` then `./build/prioro`
+Run the executable from the project root so the program can find `data/tasks.txt`.
 
-## Optional Groq AI coach
+## Code style
 
-The menu includes an AI coach that asks two short questions and then recommends one existing task.
-Set the API key as an environment variable before running the program:
+The current code is intentionally simple. It uses:
 
-```bat
-set GROQ_API_KEY=your-groq-api-key
-build\prioro.exe
-```
+- `class`
+- fixed arrays
+- functions
+- loops
+- strings
+- basic file input and output
 
-Alternatively, create `groq_api_key.txt` in the project root and put only the API key on its first line.
-The file is ignored by Git and must never be committed.
-
-The key is not stored in the source code. If the key is missing or the network request fails,
-Prioro falls back to its offline recommendation system.
-
-## Code layout (simple)
-
-```
-src/main.cpp    TaskManager, storage, graph, recommendations, stats, and menu
-data/           tasks.txt, deps.txt
-```
-
-The project intentionally uses one C++17 source file and one simple `TaskManager` class.
-It uses `std::vector` and `std::map` instead of fixed arrays, while keeping the code readable
-with ordinary STL algorithms and file streams.
+It does not use `vector`, `map`, AI libraries, or advanced sorting algorithms in Phase 1.

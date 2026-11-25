@@ -1,246 +1,97 @@
-# Prioro — Project Documentation
+# Prioro Phase 1 Project Notes
 
-Guide for understanding the code and explaining it to your teacher.
+## What the prototype does
 
----
+Prioro is a small terminal program for adding personal tasks.
 
-## What Prioro is
+The Phase 1 menu contains only:
 
-The current implementation is intentionally a single beginner-friendly C++17 file: `src/main.cpp`.
-It contains a small `TaskManager` class, ordinary STL containers, and the terminal menu.
-
-Prioro is a **terminal task manager**. It is not sorted by deadline only.
-
-It suggests what to do **now** using:
-
-- **Energy** (low / medium / high) and **place** (quiet / noisy / internet) from a short check-in
-- **Dependencies** (task B waits until task A is finished)
-- **Postpone count** (`rescheduleCount`) as time-debt — higher score = more urgent
-
-Tasks save locally in `data/tasks.txt` and `data/deps.txt`. No login, no cloud for the core app.
-
-**Chat** is a placeholder until an online AI API is added later.
-
----
-
-## Folder structure (current project)
-
-```
-prioro-group-proj/
-  prioro-context.md    full product spec (team reference)
-  README.md            build commands
-  build.bat            Windows compile script
-  build.sh             Linux / WSL compile script
-  .gitignore           ignores build/ output
-  src/
-    main.cpp           TaskManager, storage, graph, recommendations, stats, and menu
-  data/
-    tasks.txt          saved tasks (created/updated by app)
-    deps.txt           dependency edges
-  docs/
-    PROJECT.md         this file
-  build/
-    prioro.exe         compiled program (run build.bat; not stored in git)
+```text
+1. Add a task
+0. Exit
 ```
 
-There are **no** separate `include/` or `core/` folders — the complete app is one file under `src/`.
+When the user adds a task, Prioro asks for:
 
----
+- title
+- category
+- deadline
+- duration in minutes
 
-## How the code is organized
+The task is saved in `data/tasks.txt`.
 
-| File | Role |
-|------|------|
-| **`main.cpp`** | Owns the `TaskManager` class, file storage, dependency rules, recommendations, stats, and menu. |
+## Simple code structure
 
-**Design rule:** Teacher can read one file from top to bottom: helpers first, `TaskManager` second, menu last.
+All code is in `src/main.cpp` so a beginner can read it from top to bottom.
 
----
+```text
+Task class
+    ↓
+TaskManager class
+    ↓
+Input functions
+    ↓
+Add Task screen
+    ↓
+main menu
+```
 
-## `Task` and state values
+### `Task` class
+
+One object of this class represents one task. It stores the task ID, title, category, deadline, and duration.
+
+Some extra fields are kept in the class for later phases, but Phase 1 does not ask the user about them yet.
+
+### `TaskManager` class
+
+This class stores tasks in:
 
 ```cpp
-struct Task {
-  int id;
-  std::string title, category, deadline;
-  int minutes;
-  int energy;   // 0=low, 1=medium, 2=high
-  int noiseLevel; // 0=quiet, 1=noisy
-  bool needsInternet;
-  bool completed;
-  int rescheduleCount;
-};
+Task tasks[100];
 ```
 
-`UserState` holds energy, noise level, and internet availability after check-in.
+This is a fixed array. It is easy to understand and gives space for 100 tasks.
 
-Helper functions in `prioro.h`: `prioroParseEnergy`, `prioroParseEnv`, `prioroEnergyName`, `prioroEnvName`.
+The class also loads old tasks when the program starts and saves tasks after a new task is added.
 
----
+### Input functions
 
-## Menu → code flow
+`readLine()` reads text.
 
-| Menu | `main.cpp` | Calls in `prioro.cpp` |
-|------|------------|-------------------------|
-| 1 Add task | `handleAdd()` | `prioroAddTask` |
-| 2 What now? | `handleNow()` | `prioroRecommend` |
-| 3 View all | `handleView()` | `prioroTaskCount`, `prioroGetTaskByIndex` |
-| 4 Complete | `handleComplete()` | `prioroCompleteTask` |
-| 5 Stats | `handleStats()` | `prioroStats`, `prioroPrintCategoryStats` |
-| 6 Chat | `handleChat()` | stub message only |
-| 7 Exit | `main` loop ends | — |
+`readNumber()` reads a number and checks whether it is inside the allowed range. It uses a loop to ask again when the input is wrong.
 
-On startup, `main` calls **`prioroLoad()`** once. After add/complete, **`prioroSave()`** runs inside `prioro.cpp`.
+## File format
 
----
+The program uses `data/tasks.txt`. Each task uses three lines:
 
-## Public functions (`prioro.h`)
-
-| Function | Purpose |
-|----------|---------|
-| `prioroLoad()` | Read `data/tasks.txt` and `data/deps.txt` into memory |
-| `prioroSave()` | Write both files (creates `data/` if needed) |
-| `prioroFindTask(id)` | Return pointer to task or `NULL` |
-| `prioroTaskCount()` | Number of tasks in array |
-| `prioroGetTaskByIndex(i)` | Task at index `0 .. count-1` |
-| `prioroAddTask(task, dependsOnId, error)` | New id, optional dependency, save |
-| `prioroCompleteTask(id, error)` | Mark completed, save |
-| `prioroRecommend(state, ids[], maxIds)` | Fill `ids` with best task ids; return count |
-| `prioroStats(...)` | Totals: all, done, pending, high postpone (≥3) |
-| `prioroPrintCategoryStats()` | Print completed count per category |
-
----
-
-## Internal logic (`prioro.cpp` only)
-
-These are **not** in the header; they implement the graph and ranking:
-
-| Name | Purpose |
-|------|---------|
-| `g_tasks[]`, `g_deps[]` | Fixed-size arrays in memory |
-| `addDepEdge` | Add dependency; check duplicates |
-| `wouldCycle` / `reachesImpl` | **DFS** — block if prerequisite chain would loop |
-| `isBlocked` | Any prerequisite not completed? |
-| `scoreTask` | Higher postpone + deadline text + high energy → higher score |
-| `sortScoresDesc` | **Bubble sort** ids by score (simple to explain in viva) |
-| `energyFits` / `envFits` | Can user do this task in current state? |
-
----
-
-## Data structures (DSA — how we explain them)
-
-| Topic | Implementation |
-|-------|----------------|
-| List of tasks | Array `g_tasks[MAX_TASKS]` + `g_taskCount` |
-| Lookup by id | Linear scan in `prioroFindTask` |
-| Graph (dependencies) | List of edges `(dependent, prerequisite)` in `g_deps[]` |
-| Cycle detection | DFS from prerequisite toward dependent |
-| Priority / ranking | Numeric score + bubble sort (not `priority_queue`) |
-| Persistence | Text files, pipe `\|` separated fields |
-
-This matches course topics (arrays, graph, DFS, sorting, files) without advanced C++ libraries.
-
----
-
-## File formats
-
-**`data/tasks.txt`** — one task per line (lines starting with `#` ignored):
-
-```
-id|title|category|deadline|energy|env|completed|reschedule
+```text
+id deadline minutes energy noise internet done prerequisite
+title
+category
 ```
 
-- `energy` / `env`: integers 0–2 as above  
-- `completed`: `0` or `1`  
-- Avoid `\|` in titles (simple format)
+The file is plain text, so it can be opened with Notepad.
 
-**`data/deps.txt`** — one dependency per line:
+## Run flow
 
-```
-dependentId|prerequisiteId
-```
-
-Meaning: **dependent** cannot start until **prerequisite** is completed.
-
----
-
-## Technologies
-
-| Item | Use |
-|------|-----|
-| C++17 | Language |
-| `iostream`, `fstream`, `sstream` | Menu and files |
-| `string` | Task text fields |
-| g++ via `build.bat` / `build.sh` | Compile two `.cpp` files + `-static` on Windows |
-| No CMake, no classes (except structs), no STL maps/heaps |
-
----
-
-## Build and run
-
-From **project root** (so `data/` paths work):
-
-**Windows:**
-
-```bat
-set PATH=C:\msys64\mingw64\bin;%PATH%
-build.bat
-build\prioro.exe
+```text
+main()
+  ↓
+create TaskManager
+  ↓
+load tasks from data/tasks.txt
+  ↓
+show menu
+  ↓
+user chooses Add a task
+  ↓
+read task information
+  ↓
+save task
+  ↓
+show menu again
 ```
 
-**Linux / WSL / macOS:**
+## Future work
 
-```bash
-chmod +x build.sh
-./build.sh
-./build/prioro
-```
-
-`build/` can be deleted anytime; rebuild with `build.bat` or `build.sh`.
-
----
-
-## What is done vs planned
-
-**Done now**
-
-- Menu UI (7 options)
-- Add / view / complete tasks
-- Dependencies with cycle check
-- Check-in + ranked suggestions
-- Basic stats + per-category completed counts
-- Local file storage
-
-**Planned later** (see `prioro-context.md`)
-
-- AI chat and natural-language add (libcurl + API)
-- CLI flags (`prioro add ...`)
-- `prioro plan --time 90` (knapsack)
-- Smarter deadlines and pattern learning
-
----
-
-## Demo script for teacher (~5 minutes)
-
-1. **Add** task 1: “Read chapter” — low energy, quiet.  
-2. **Add** task 2: “Write report” — high energy, quiet — **depends on id 1**.  
-3. **What now?** — low energy → only task 1.  
-4. **Complete** task 1 → **What now?** — high energy → task 2.  
-5. Show **Stats**.  
-6. Explain: data in `data/`, logic in `prioro.cpp`, menu in `main.cpp`.
-
----
-
-## Team topics (optional mapping)
-
-| Area | Where in code |
-|------|----------------|
-| Data / files | `prioroLoad`, `prioroSave` |
-| Graph / deps | `g_deps`, `wouldCycle`, `isBlocked` |
-| Recommendations | `prioroRecommend`, `scoreTask` |
-| CLI / menu | `main.cpp` |
-| AI | menu 6 stub |
-
-For full vision and future features, read **`prioro-context.md`**.
-
-**Code walkthrough (files, connections, step-by-step menu flow):** [`CODE.md`](CODE.md)
+See [`PHASE-ROADMAP.md`](PHASE-ROADMAP.md). Future features will be added one at a time after the Phase 1 presentation.

@@ -25,6 +25,12 @@ build\prioro.exe
 
 Run the executable from the project root so the program can find `data/tasks.txt`.
 
+### Code::Blocks linker error `cannot open output file`
+
+The `.exe` is still running or locked. Close `prioro.exe` / `src\main.exe` in Task Manager, then rebuild.
+
+Open **`prioro.cbp`** (do not use *Compile current file* only). Output goes to **`build\prioro.exe`**.
+
 ## Code style
 
 The current code is intentionally simple. It uses:

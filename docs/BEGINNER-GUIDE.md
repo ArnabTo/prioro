@@ -10,19 +10,23 @@ Example task:
 
 ```text
 Title: Read C++ chapter
-Category: Study
-Deadline: 20261126
+Deadline: 20261126 (YYYYMMDD)
 Duration: 30 minutes
 ```
+
+On startup the app lists tasks that are **overdue**, **due today**, or **due within 3 days**.
 
 ## Menu
 
 ```text
 1. Add a task
+2. Load and view all tasks
+3. Edit a task
+4. Start a task (timer, then move to submitted file)
 0. Exit
 ```
 
-There are only two options because Phase 1 is a prototype. Future features are recorded in [`PHASE-ROADMAP.md`](PHASE-ROADMAP.md).
+Active tasks live in `data/tasks.txt`. Finished tasks are appended to `data/submitted.txt` and removed from the active list.
 
 ## Important C++ ideas
 

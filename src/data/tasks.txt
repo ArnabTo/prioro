@@ -1,0 +1,5 @@
+# id|title|deadline|minutes|energy|noise|needsInternet|completed|reschedule
+1|Hello|14-12-2026|12|1|0|0|0|0
+2|Hello wrold|20261220|20|1|0|0|0|0
+3|Future taskk|20261226|20|1|0|0|0|0
+4|Future task 2|20261215|22|1|0|0|0|0
